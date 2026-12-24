@@ -14,7 +14,8 @@ certManager:
 
 image:
   repository: whindes/cert-manager-webhook-namecheap
-  tag: arm64-0.1.4
+  # Multi-arch (linux/amd64, linux/arm64) build of the webhook's v0.1.3 source, pinned by its index digest.
+  tag: 0.1.3-multiarch@sha256:432a3a308780efa515279d8e50710d3ce9df7c9c96d1801a867f4649ed3561a4
   pullPolicy: IfNotPresent
 
 nameOverride: ""
