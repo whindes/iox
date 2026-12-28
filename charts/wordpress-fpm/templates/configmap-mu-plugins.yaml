@@ -1,0 +1,13 @@
+{{- if .Values.muPlugins }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "wordpress-fpm.fullname" . }}-mu-plugins
+  labels:
+    {{- include "wordpress-fpm.labels" . | nindent 4 }}
+data:
+  {{- range $file, $source := .Values.muPlugins }}
+  {{ $file }}: |-
+    {{- $source | nindent 4 }}
+  {{- end }}
+{{- end }}
