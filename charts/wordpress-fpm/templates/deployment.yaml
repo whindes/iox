@@ -110,9 +110,12 @@ spec:
                 secretKeyRef:
                   name: {{ include "wordpress-fpm.fullname" . }}-secrets
                   key: WORDPRESS_DB_NAME
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or .Values.volumeMounts .Values.persistence.additionalMounts }}
+          {{- if or .Values.volumeMounts .Values.persistence.additionalMounts .Values.muPlugins }}
           volumeMounts:
             {{- if .Values.volumeMounts }}
              {{- .Values.volumeMounts | toYaml | nindent 12 }}
@@ -120,18 +123,29 @@ spec:
             {{- if .Values.persistence.additionalMounts }}
              {{- .Values.persistence.additionalMounts | toYaml | nindent 12 }}
             {{- end }}
+            {{- if .Values.muPlugins }}
+            - name: mu-plugins
+              mountPath: /opt/mgx-mu-plugins
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if or .Values.volumes .Values.persistence.additionalVolumes }}
+      {{- if or .Values.volumes .Values.persistence.additionalVolumes .Values.persistence.enabled .Values.muPlugins }}
       volumes:
         {{- if .Values.volumes }}
           {{- .Values.volumes | toYaml | nindent 8}}
         {{- end }}
         {{- if .Values.persistence.enabled }}
+        - name: local-pvc
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (include "wordpress-fpm.fullname" .) }}
         {{- end }}
         {{- if .Values.persistence.additionalVolumes }}
           {{- .Values.persistence.additionalVolumes | toYaml | nindent 8}}
+        {{- end }}
+        {{- if .Values.muPlugins }}
+        - name: mu-plugins
+          configMap:
+            name: {{ include "wordpress-fpm.fullname" . }}-mu-plugins
         {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}

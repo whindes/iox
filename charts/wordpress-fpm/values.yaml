@@ -102,7 +102,7 @@ persistence:
 
 # Additional volumes on the output Deployment definition.
 volumes: 
-  - name: aiven-ca-cert            
+  - name: db-ca-cert            
     secret:
       secretName: xyz-api-wordpress-fpm-secrets
       items:
@@ -123,13 +123,13 @@ volumes:
 
 # Additional volumeMounts on the output Deployment definition.
 volumeMounts: 
-  - name: aiven-ca-cert         
+  - name: db-ca-cert         
     mountPath: /etc/ssl/certs/ca.pem
     subPath: ca.pem
     readOnly: true
   - name: xyz-entrypoint
-    mountPath: "/opt/xyz-entrypoint.sh" 
-    subPath: xyz-entrypoint.sh
+    mountPath: "/opt/mgx-entrypoint.sh" 
+    subPath: mgx-entrypoint.sh
   - name: wp-ssh-key         
     mountPath: /etc/ssl/private/wp.pem
     subPath: wp.pem
@@ -140,6 +140,15 @@ nodeSelector: {}
 tolerations: []
 
 affinity: {}
+
+# Extra environment variables for the WordPress container, in Kubernetes env format.
+# TiDB example (WordPress otherwise picks utf8mb4_unicode_520_ci, which TiDB does not support):
+#   - name: WORDPRESS_DB_COLLATE
+#     value: utf8mb4_0900_ai_ci
+extraEnv: []
+
+# Must-use plugins: file name => PHP source. Copied to wp-content/mu-plugins at start.
+muPlugins: {}
 
 # External secret management
 externalSecrets:

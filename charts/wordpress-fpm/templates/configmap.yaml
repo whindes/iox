@@ -88,6 +88,14 @@ data:
 
     /usr/local/bin/docker-entrypoint.sh "php-fpm"  
 
+    # Must-use plugins from the chart (.Values.muPlugins). Copied after the backup pull and the
+    # WordPress install: a direct mount in wp-content would break the rsync --delete above.
+    if [ -d /opt/mgx-mu-plugins ]; then
+         mkdir -p /var/www/html/wp-content/mu-plugins
+         cp /opt/mgx-mu-plugins/*.php /var/www/html/wp-content/mu-plugins/
+         chown -R www-data:www-data /var/www/html/wp-content/mu-plugins
+    fi
+
     echo "Starting rsync daemon..."
     rsync --daemon --config=/opt/mgx/rsync.conf --no-detach &
     RSYNC_PID=$!
