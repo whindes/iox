@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Runs the wordpress-fpm start script against a real SSH/rsync server and checks that a backup is
+# never replaced because it could not be read. Needs docker and helm; takes about a minute.
+# Usage: tests/wordpress-fpm-backup-check.sh
+set -uo pipefail
+cd "$(dirname "$0")/.."
+IMAGE=${WORDPRESS_IMAGE:-wordpress:php8.6-fpm-alpine}
+ID="iox-wpfpm-$$"; T=$(mktemp -d); B=/opt/wp_rsync/site
+cleanup() { for c in restore flaky denied fresh; do docker rm -fv "$ID-$c-wp" "$ID-$c-pi"; docker network rm "$ID-$c"; done >/dev/null 2>&1; docker rmi -f "$ID" >/dev/null 2>&1; }
+trap cleanup EXIT
+
+helm template t charts/wordpress-fpm --show-only templates/configmap.yaml |
+  awk '/^  mgx-entrypoint.sh: \|/{p=1;next} p&&/^(  [^ ]|[^ ]|---)/{p=0} p{sub(/^    /,"");print}' >"$T/entrypoint.sh"
+chmod 755 "$T/entrypoint.sh"; grep -q ssh-keyscan "$T/entrypoint.sh" || { echo "cannot read the start script"; exit 1; }
+ssh-keygen -q -t ed25519 -N '' -f "$T/key"
+docker build -q -t "$ID" - >/dev/null <<'D' || exit 1
+FROM alpine:3.25.1
+RUN apk add --no-cache openssh-server rsync && ssh-keygen -A && adduser -D backup && sed -i 's/^backup:!/backup:*/' /etc/shadow && mkdir -p /opt/wp_rsync /home/backup/.ssh && chown -R backup /opt/wp_rsync /home/backup
+CMD ["/usr/sbin/sshd", "-D", "-e", "-o", "PerSourcePenalties=no"]
+D
+
+start() { # <case> <backup exists: yes|no> <key accepted: yes|no>
+  local n="$ID-$1"
+  docker network create "$n" >/dev/null; docker run -d --name "$n-pi" --network "$n" --network-alias pi "$ID" >/dev/null
+  [ "$2" = no ] || docker exec "$n-pi" sh -c "mkdir -p $B/wp-content/uploads && echo '<?php' >$B/wp-config.php && echo photo >$B/wp-content/uploads/photo.jpg && chown -R backup $B"
+  [ "$3" = no ] || allow "$1"
+  docker create --name "$n-wp" --network "$n" -e RSYNC_SSH_KEY_PATH=/etc/ssl/private/wp.pem -e RSYNC_BACKUP_HOST=pi -e RSYNC_BACKUP_SOURCE="backup@pi:$B" \
+    -e PVC_SHARED_DIR=/opt/mgx/wordpress -e REMOTE_FILE_CHECK=wp-config.php "$IMAGE" /bin/bash -ec /opt/mgx-entrypoint.sh >/dev/null
+  docker cp -q "$T/entrypoint.sh" "$n-wp:/opt/mgx-entrypoint.sh"; docker cp -q "$T/key" "$n-wp:/etc/ssl/private/wp.pem"; docker start "$n-wp" >/dev/null
+}
+allow() { docker exec -i "$ID-$1-pi" sh -c 'cat >/home/backup/.ssh/authorized_keys; chown backup /home/backup/.ssh/authorized_keys; chmod 600 /home/backup/.ssh/authorized_keys' <"$T/key.pub"; }
+pi() { docker exec "$ID-$1-pi" sh -c "$2" 2>/dev/null; }
+wp() { docker exec "$ID-$1-wp" sh -c "$2" 2>/dev/null; }
+within() { local end=$((SECONDS + $1)); shift; until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 1; done; }
+result() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; docker logs "$ID-$3-wp" 2>&1 | grep -vE '^(wp-|\(|OK:|v3|http)' | tail -5 | sed 's/^/     /'; fi; }
+
+t_restore() { start restore yes yes; within 45 wp restore 'test -f /var/www/html/wp-content/uploads/photo.jpg'; result "a readable backup is restored" $? restore; }
+t_flaky() { # the backup host refuses the login at first, then recovers
+  start flaky yes no; sleep 15; allow flaky
+  within 30 pi flaky "test -f $B/index.php || test -f $B/wp-includes/version.php"; sleep 3
+  pi flaky "test -f $B/wp-content/uploads/photo.jpg"; result "uploads survive when the backup is unreadable at first" $? flaky
+  within 20 wp flaky 'test -f /var/www/html/wp-content/uploads/photo.jpg'; result "that backup is restored once it is readable" $? flaky; }
+t_denied() { start denied yes no
+  within 60 sh -c "[ \"\$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' $ID-denied-wp)\" = 'exited 1' ]"; result "the start fails when the backup stays unreadable" $? denied; }
+t_fresh() { start fresh no yes; within 50 pi fresh "test -f $B/wp-config-sample.php"; result "a site without a backup is installed and pushed" $? fresh; }
+
+for c in restore flaky denied fresh; do "t_$c" >"$T/$c.out" 2>&1 & done; wait
+cat "$T"/*.out; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 5 ]
