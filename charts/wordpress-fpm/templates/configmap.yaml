@@ -38,7 +38,29 @@ data:
     ssh-keyscan -H ${RSYNC_BACKUP_HOST} >> ~/.ssh/known_hosts
 
 
-    if rsync -e "ssh -i ${RSYNC_SSH_KEY_PATH}" --list-only ${RSYNC_BACKUP_SOURCE}/ 2>/dev/null | grep -q "${REMOTE_FILE_CHECK}"; then
+    # Only a folder that does not exist, or that is readable without ${REMOTE_FILE_CHECK}, means a
+    # new site. Any other error must stop the start: the sync below pushes with --delete and would
+    # replace a backup we could not read with an empty install.
+    attempt=1
+    while true
+    do
+         status=0
+         listing=$(rsync -e "ssh -i ${RSYNC_SSH_KEY_PATH}" --list-only ${RSYNC_BACKUP_SOURCE}/ 2>&1) || status=$?
+         [ ${status} -eq 0 ] && break
+         if [ ${status} -eq 23 ] && echo "${listing}" | grep -q "No such file or directory"; then
+              listing=""
+              break
+         fi
+         if [ ${attempt} -ge 6 ]; then
+              echo "ERROR: cannot read the backup (rsync exit ${status}). Not installing, so the backup stays as it is."
+              exit 1
+         fi
+         echo "Cannot read the backup (rsync exit ${status}), attempt ${attempt} of 6. Trying again."
+         attempt=$((attempt + 1))
+         sleep 5
+    done
+
+    if echo "${listing}" | grep -q "${REMOTE_FILE_CHECK}"; then
          #rsync --update --delete -r ${PVC_SHARED_DIR} /var/www/html; 
          echo "The ${REMOTE_FILE_CHECK} is on remote backup.  Pull into this container.";
          rsync --update --delete --chown=www-data:www-data -avPzue "ssh -i ${RSYNC_SSH_KEY_PATH}" ${RSYNC_BACKUP_SOURCE}/ /var/www/html; 
