@@ -75,15 +75,21 @@ data:
     #!/bin/bash
 
     trap 'exit 0' TERM
-    rsync --delete -avPzue "ssh -i ${RSYNC_SSH_KEY_PATH}" /var/www/html/ ${RSYNC_BACKUP_SOURCE}
+
+    # One line per changed or deleted file, nothing when there is no change. Every failed copy is an error.
+    backup() {
+         rsync --delete --partial --out-format='%i %n%L' -azue "ssh -i ${RSYNC_SSH_KEY_PATH}" /var/www/html/ ${RSYNC_BACKUP_SOURCE} ||
+              echo "ERROR: copying the files to the backup failed (rsync exit \$?)" >&2
+    }
+    backup
 
     while true
     do     
          chown -R www-data:www-data /var/www/html
-         ping -c 2 127.0.0.1
+         sleep 1
          # This will become the backup
          #rsync --update --delete -r /var/www/html/ ${PVC_SHARED_DIR}
-         rsync --update --delete -avPzue "ssh -i ${RSYNC_SSH_KEY_PATH}" /var/www/html/ ${RSYNC_BACKUP_SOURCE}
+         backup
     done
     EOF
 
@@ -119,8 +125,9 @@ data:
     fi
 
     echo "Starting rsync daemon..."
-    rsync --daemon --config=/opt/mgx/rsync.conf --no-detach &
-    RSYNC_PID=$!
+    # nginx copies the files every few seconds. Drop the lines of a normal copy, keep all others.
+    rsync --daemon --config=/opt/mgx/rsync.conf --no-detach 2>&1 |
+         awk '!/\] (connect from |rsync allowed access on module |rsync on |building file list$|sent [0-9]+ bytes  received [0-9]+ bytes  total size [0-9]+$)/ {print; fflush()}' &
 
     chown -R www-data:www-data /opt/mgx/wordpress
     tini -- /usr/local/bin/wp_sync.sh & exec php-fpm 

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Runs the wordpress-fpm start script against a real SSH/rsync server and checks that a backup is
-# never replaced because it could not be read. Needs docker and helm; takes about a minute.
+# never replaced because it could not be read, and that the backup loop logs changes and errors but no
+# routine. Needs docker and helm; takes about a minute.
 # Usage: tests/wordpress-fpm-backup-check.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
 IMAGE=${WORDPRESS_IMAGE:-wordpress:php8.6-fpm-alpine}
 ID="iox-wpfpm-$$"; T=$(mktemp -d); B=/opt/wp_rsync/site
-cleanup() { for c in restore flaky denied fresh; do docker rm -fv "$ID-$c-wp" "$ID-$c-pi"; docker network rm "$ID-$c"; done >/dev/null 2>&1; docker rmi -f "$ID" >/dev/null 2>&1; }
+cleanup() { for c in restore flaky denied fresh quiet; do docker rm -fv "$ID-$c-wp" "$ID-$c-pi"; docker network rm "$ID-$c"; done >/dev/null 2>&1; docker rmi -f "$ID" >/dev/null 2>&1; }
 trap cleanup EXIT
 
 helm template t charts/wordpress-fpm --show-only templates/configmap.yaml |
@@ -24,7 +25,7 @@ start() { # <case> <backup exists: yes|no> <key accepted: yes|no>
   docker network create "$n" >/dev/null; docker run -d --name "$n-pi" --network "$n" --network-alias pi "$ID" >/dev/null
   [ "$2" = no ] || docker exec "$n-pi" sh -c "mkdir -p $B/wp-content/uploads && echo '<?php' >$B/wp-config.php && echo photo >$B/wp-content/uploads/photo.jpg && chown -R backup $B"
   [ "$3" = no ] || allow "$1"
-  docker create --name "$n-wp" --network "$n" -e RSYNC_SSH_KEY_PATH=/etc/ssl/private/wp.pem -e RSYNC_BACKUP_HOST=pi -e RSYNC_BACKUP_SOURCE="backup@pi:$B" \
+  docker create --name "$n-wp" --network "$n" --network-alias "$1-wp" -e RSYNC_SSH_KEY_PATH=/etc/ssl/private/wp.pem -e RSYNC_BACKUP_HOST=pi -e RSYNC_BACKUP_SOURCE="backup@pi:$B" \
     -e PVC_SHARED_DIR=/opt/mgx/wordpress -e REMOTE_FILE_CHECK=wp-config.php "$IMAGE" /bin/bash -ec /opt/mgx-entrypoint.sh >/dev/null
   docker cp -q "$T/entrypoint.sh" "$n-wp:/opt/mgx-entrypoint.sh"; docker cp -q "$T/key" "$n-wp:/etc/ssl/private/wp.pem"; docker start "$n-wp" >/dev/null
 }
@@ -43,6 +44,20 @@ t_flaky() { # the backup host refuses the login at first, then recovers
 t_denied() { start denied yes no
   within 60 sh -c "[ \"\$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' $ID-denied-wp)\" = 'exited 1' ]"; result "the start fails when the backup stays unreadable" $? denied; }
 t_fresh() { start fresh no yes; within 50 pi fresh "test -f $B/wp-config-sample.php"; result "a site without a backup is installed and pushed" $? fresh; }
+t_quiet() { start quiet yes yes; within 45 wp quiet 'test -f /var/www/html/wp-content/uploads/photo.jpg && pidof rsync >/dev/null'
+  within 30 pi quiet "test -f $B/index.php || test -f $B/wp-includes/version.php"; sleep 5
+  log() { docker logs "$ID-quiet-wp" 2>&1 | tail -n +"$((FROM + 1))"; }; mark() { FROM=$(docker logs "$ID-quiet-wp" 2>&1 | wc -l); }
+  # nginx copies the files from this daemon every few seconds; that is routine as well
+  mark; for i in 1 2 3 4 5; do docker exec "$ID-quiet-pi" rsync -a quiet-wp::wordpress/ /tmp/copy/ >/dev/null 2>&1; sleep 2; done
+  pi quiet 'test -f /tmp/copy/wp-config.php' && [ -z "$(log)" ]; result "an idle backup loop logs nothing" $? quiet
+  mark; wp quiet 'echo new >/var/www/html/wp-content/uploads/new.jpg'; within 15 pi quiet "test -f $B/wp-content/uploads/new.jpg"; sleep 1
+  log | grep -q 'wp-content/uploads/new.jpg'; result "a changed file is logged" $? quiet
+  mark; wp quiet 'rm /var/www/html/wp-content/uploads/new.jpg'; within 15 pi quiet "test ! -f $B/wp-content/uploads/new.jpg"; sleep 1
+  log | grep -q 'delet.*wp-content/uploads/new.jpg'; result "a deleted file is logged" $? quiet
+  mark; docker exec "$ID-quiet-pi" rsync quiet-wp::nothing/ >/dev/null 2>&1; sleep 1
+  log | grep -q "unknown module 'nothing'"; result "the rsync daemon still logs errors" $? quiet
+  mark; pi quiet 'mv /home/backup/.ssh/authorized_keys /tmp/keys'; sleep 6
+  log | grep -qE 'ERROR.*backup.*rsync exit [0-9]+'; result "a failed copy logs an error" $? quiet; }
 
-for c in restore flaky denied fresh; do "t_$c" >"$T/$c.out" 2>&1 & done; wait
-cat "$T"/*.out; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 5 ]
+for c in restore flaky denied fresh quiet; do "t_$c" >"$T/$c.out" 2>&1 & done; wait
+cat "$T"/*.out; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 10 ]
