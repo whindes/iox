@@ -1,0 +1,72 @@
+{{- if and .Values.updateCheck.enabled (eq .Values.layout "bedrock") }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "wordpress-fpm.fullname" . }}-update-check
+  labels:
+    {{- include "wordpress-fpm.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.updateCheck.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      # Long enough for KubeJobFailed to report a failed run once (15 minutes), short enough that
+      # Alertmanager does not repeat it (4 hours)
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ include "wordpress-fpm.name" . }}-update-check
+            app.kubernetes.io/instance: {{ .Release.Name }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: update-check
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/bin/bash", "/opt/mgx-update-check.sh"]
+              env:
+                - name: NAMESPACE
+                  value: {{ .Release.Namespace }}
+                - name: ALERTMANAGER_URL
+                  value: {{ .Values.updateCheck.alertmanagerUrl | quote }}
+                {{- range $name := list "SITE_RELEASE" "SITE_SHA256" "SITE_RELEASES_SOURCE" "WP_HOME" "RSYNC_BACKUP_HOST" "RSYNC_SSH_KEY_PATH" }}
+                - name: {{ $name }}
+                  valueFrom:
+                    configMapKeyRef:
+                      name: {{ include "wordpress-fpm.fullname" $ }}-config
+                      key: {{ $name }}
+                {{- end }}
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: script
+                  mountPath: /opt/mgx-update-check.sh
+                  subPath: mgx-update-check.sh
+                - name: ssh-key
+                  mountPath: {{ .Values.config.rsyncBackupKeyPath }}
+                  subPath: wp.pem
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: {{ include "wordpress-fpm.fullname" . }}-config
+            - name: ssh-key
+              secret:
+                secretName: {{ include "wordpress-fpm.fullname" . }}-secrets
+                defaultMode: 384
+                items:
+                  - key: wp.pem
+                    path: wp.pem
+{{- end }}

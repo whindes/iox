@@ -8,14 +8,29 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  {{- if eq .Values.layout "bedrock" }}
+  # Two pods must never push to the same backup folder
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "wordpress-fpm.selectorLabels" . | nindent 6 }}
   template:
     metadata:
+      {{- if eq .Values.layout "bedrock" }}
+      annotations:
+        # A change of the bundle, the start script or a login key has to restart the pod
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- else }}
       {{- with .Values.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- end }}
       labels:
         {{- include "wordpress-fpm.labels" . | nindent 8 }}
@@ -110,6 +125,29 @@ spec:
                 secretKeyRef:
                   name: {{ include "wordpress-fpm.fullname" . }}-secrets
                   key: WORDPRESS_DB_NAME
+            {{- if eq .Values.layout "bedrock" }}
+            {{- range $name := list "SITE_RELEASE" "SITE_SHA256" "SITE_RELEASES_SOURCE" "WP_HOME" }}
+            - name: {{ $name }}
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "wordpress-fpm.fullname" $ }}-config
+                  key: {{ $name }}
+            {{- end }}
+            {{- range $name := list "DB_HOST" "DB_NAME" "DB_USER" "DB_PASSWORD" }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "wordpress-fpm.fullname" $ }}-secrets
+                  key: WORDPRESS_{{ $name }}
+            {{- end }}
+            {{- range $name := splitList " " (include "wordpress-fpm.wpKeys" .) }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "wordpress-fpm.fullname" $ }}-secrets
+                  key: {{ $name }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
