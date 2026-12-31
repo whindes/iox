@@ -63,31 +63,30 @@ data:
 
 
 
-    cat << EOF > /opt/mgx/wp_sync.sh
+    cat << 'EOF' > /opt/mgx/wp_sync.sh
     #!/bin/bash
-    # Copies the site to the backup host: uploads about every 5 seconds, everything once a minute, and
-    # everything a last time when it is told to stop. Comparing all files is expensive on a large site.
+    # Copies the site to the backup host: changed uploads after about 5 seconds, everything once a minute,
+    # and everything a last time when it is told to stop. Comparing all files is expensive on a large site.
+    UPLOADS=/var/www/html/wp-content/uploads
+    OPTIONS=(-azu)
 
-    # One line per changed or deleted file, nothing when there is no change. Every failed copy is an error.
-    backup() { # <folder with a slash at the end, or nothing for the whole site>
-         rsync --delete --partial --out-format="%i \$1%n%L" -azue "ssh -i ${RSYNC_SSH_KEY_PATH}" /var/www/html/\$1 ${RSYNC_BACKUP_SOURCE}/\$1 || {
-              local status=\$?
-              # 24: a file was deleted during the copy. rsync names it, copies all others, and the next copy is complete
-              [ \${status} -eq 24 ] || echo "ERROR: copying the files to the backup failed (rsync exit \${status})" >&2
-         }
-    }
+    {{- include "wordpress-fpm.backup" . | nindent 4 }}
+    everything() { backup /var/www/html/ ${RSYNC_BACKUP_SOURCE}/; }
+
     # Bash finishes a running copy before it does this, so two copies never run at the same time
-    trap 'backup; exit 0' TERM
+    trap 'everything; exit 0' TERM
 
     chown -R www-data:www-data /var/www/html
     while true
     do
-         backup
-         next=\$((SECONDS + 60))
-         while [ \${SECONDS} -lt \${next} ]
+         everything
+         next=$((SECONDS + 60))
+         while [ ${SECONDS} -lt ${next} ]
          do
-              sleep 5 & wait \$!
-              [ ! -d /var/www/html/wp-content/uploads ] || backup wp-content/uploads/
+              sleep 5 & wait $!
+              if [ -d ${UPLOADS} ] && uploads_changed; then
+                   backup ${UPLOADS}/ ${RSYNC_BACKUP_SOURCE}/wp-content/uploads/ wp-content/uploads/
+              fi
          done
     done
     EOF

@@ -70,14 +70,18 @@ t_restore() { prepare restore "mkdir -p $B/2026/12; echo photo >$B/2026/12/photo
   running restore && [ "$(docker logs "$ID-restore-wp" 2>&1 | wc -l)" -le 12 ]; result "a start logs a summary, not every file" $? restore
   log() { docker logs "$ID-restore-wp" 2>&1 | tail -n +"$((FROM + 1))"; }; mark() { FROM=$(docker logs "$ID-restore-wp" 2>&1 | wc -l); }
   sleep 2; mark; for i in 1 2 3; do docker exec "$ID-restore-pi" rsync -a wp::wordpress/ /tmp/copy/ >/dev/null 2>&1; sleep 2; done; running restore && [ -z "$(log)" ]; result "an idle site logs nothing" $? restore
+  logins() { docker logs "$ID-restore-pi" 2>&1 | grep -c 'Accepted publickey'; }; local n; n=$(logins); sleep 20; n=$(($(logins) - n)); [ "$n" -le 1 ]; result "an idle site logs in to the backup host once a minute at most ($n in 20 s)" $? restore
   mark; wp restore 'cd /var/www/html/app/uploads; echo new >new.jpg; echo "<?php" >shell.php; rm 2026/12/photo.jpg'; within 15 pi restore "test -f $B/new.jpg && test ! -f $B/2026/12/photo.jpg"; result "changes and deletions reach the backup" $? restore
   sleep 2; log | grep -q 'new\.jpg' && log | grep -q 'delet.*photo\.jpg'; result "they are logged" $? restore
   running restore && pi restore "test ! -e $B/shell.php && test -f $B/.mgx-backup"; result "PHP files stay out of the backup, and the marker stays" $? restore
   # Files that come and go while rsync runs, as the lock files of Gutenverse do
-  mark; wp restore 'cd /var/www/html/app/uploads; mkdir l; e=$(($(date +%s) + 8)); while [ $(date +%s) -lt $e ]; do for i in $(seq 200); do echo x >l/$i.lock; done; rm l/*; done; echo end >l/end.jpg'
+  # until a copy has met one: not every copy does. After a minute the test gives up and fails
+  mark; wp restore 'cd /var/www/html/app/uploads; mkdir l; e=$(($(date +%s) + 60)); while [ ! -e /tmp/enough ] && [ $(date +%s) -lt $e ]; do for i in $(seq 200); do echo x >l/$i.lock; done; rm l/*; done; echo end >l/end.jpg' &
+  local churn=$!; met() { log | grep -q vanished; }; within 60 met; wp restore 'touch /tmp/enough'; wait $churn
   within 15 pi restore "test -f $B/l/end.jpg"; result "the backup goes on after files vanished during a copy" $? restore
   log >"$T/vanish.log"; grep -q 'vanished' "$T/vanish.log" && ! grep -q ERROR "$T/vanish.log"; result "a file that vanished during a copy is named, but is no error" $? restore
-  mark; pi restore 'mv /home/backup/.ssh/authorized_keys /tmp/keys'; sleep 5; log | grep -qE 'ERROR.*backup.*rsync exit [0-9]+'; result "a failed copy logs an error" $? restore; }
+  mark; pi restore 'mv /home/backup/.ssh/authorized_keys /tmp/keys'; wp restore 'echo late >/var/www/html/app/uploads/late.jpg'; sleep 8; log | grep -qE 'ERROR.*backup.*rsync exit [0-9]+'; result "a failed copy logs an error" $? restore
+  pi restore 'mv /tmp/keys /home/backup/.ssh/authorized_keys'; within 12 pi restore "test -f $B/late.jpg"; result "an upload that could not be copied is copied when the host is back" $? restore; }
 SOME="mkdir -p $B/wp-content/uploads; echo '<?php' >$B/wp-config.php; echo photo >$B/wp-content/uploads/photo.jpg"
 t_checksum() { prepare checksum "mkdir $B; touch $B/.mgx-backup; echo a >$B/a.jpg"; allow checksum; start checksum bedrock -e SITE_SHA256=$SUM; stopped checksum checksum; result "a wrong checksum stops the start" $? checksum; }
 t_denied() { prepare denied "mkdir $B; touch $B/.mgx-backup; echo a >$B/a.jpg"; start denied bedrock; stopped denied "after 6 attempts"; result "an unreachable backup host stops the start" $? denied; }
@@ -87,4 +91,4 @@ t_std-marker() { prepare std-marker "mkdir -p $B/2026; echo a >$B/2026/a.jpg; to
 t_std-unknown() { prepare std-unknown "mkdir -p $B/2026; echo a >$B/2026/a.jpg"; allow std-unknown; start std-unknown standard; stopped std-unknown "wp-config.php"; result "a standard site refuses a folder it does not know" $? std-unknown; }
 
 for c in render $CASES; do "t_$c" >"$T/$c.out" 2>&1 & done; wait
-cat "$T"/*.out; echo "$(cat "$T"/*.out | grep -c '^ok') of 29 passed"; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 29 ]
+cat "$T"/*.out; echo "$(cat "$T"/*.out | grep -c '^ok') of 31 passed"; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 31 ]
