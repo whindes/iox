@@ -2,6 +2,27 @@
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
+# standard: official WordPress image; plugins and themes from the admin screen; the whole site folder
+#           is backed up.
+# bedrock:  image whindes/mgx-wordpress; WordPress, plugins and themes only from a bundle; only the
+#           uploads are backed up. A site cannot be switched by this value alone: the backup folders of
+#           the two layouts differ, and each layout refuses the other's.
+layout: standard
+
+# Only for layout bedrock; all four are required there
+bedrock:
+  home: ""            # https://www.example.com
+  release: ""         # site-1.0.0: name of the bundle without .tar.gz
+  sha256: ""          # checksum of the bundle
+  releasesSource: ""  # user@host:/folder with the bundles
+
+# Only for layout bedrock: looks once a week for newer versions of WordPress, plugins and themes and
+# reports them through Alertmanager. It changes nothing.
+updateCheck:
+  enabled: false
+  schedule: "0 8 * * 1"  # Mondays, UTC
+  alertmanagerUrl: http://monitoring-kube-prometheus-alertmanager.monitoring.svc:9093
+
 replicaCount: 1
 
 image:
@@ -185,3 +206,5 @@ secrets:
   wordpressDbPassword: ''
   wordpressDbUser: ''
   wordpressDbName: ''
+  # The eight WordPress login keys (AUTH_KEY to NONCE_SALT). Required for layout bedrock.
+  wpKeys: {}

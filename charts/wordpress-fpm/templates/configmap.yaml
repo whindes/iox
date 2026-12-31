@@ -1,3 +1,4 @@
+{{- include "wordpress-fpm.validate" . }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,8 +10,20 @@ data:
   RSYNC_BACKUP_HOST: {{ .Values.config.rsyncBackupHost | quote }}
   RSYNC_BACKUP_SOURCE: {{ .Values.config.rsyncBackupSource | quote }}
   PVC_SHARED_DIR: {{ .Values.config.pvcSharedDir | quote }}
-  REMOTE_FILE_CHECK: {{ .Values.config.remoteFileCheck | quote }}
+  REMOTE_FILE_CHECK: {{ ternary ".mgx-backup" .Values.config.remoteFileCheck (eq .Values.layout "bedrock") | quote }}
   WORDPRESS_CONFIG_EXTRA: {{ .Values.config.wordpressConfigExtra | quote }}
+{{- if eq .Values.layout "bedrock" }}
+  SITE_RELEASE: {{ .Values.bedrock.release | quote }}
+  SITE_SHA256: {{ .Values.bedrock.sha256 | quote }}
+  SITE_RELEASES_SOURCE: {{ .Values.bedrock.releasesSource | quote }}
+  WP_HOME: {{ .Values.bedrock.home | quote }}
+  mgx-entrypoint.sh: |
+    {{- include "wordpress-fpm.bedrockScript" . | nindent 4 }}
+{{- if .Values.updateCheck.enabled }}
+  mgx-update-check.sh: |
+    {{- include "wordpress-fpm.updateCheckScript" . | nindent 4 }}
+{{- end }}
+{{- else }}
   mgx-entrypoint.sh: |
     #!/bin/sh
 
@@ -38,29 +51,8 @@ data:
     ssh-keyscan -H ${RSYNC_BACKUP_HOST} >> ~/.ssh/known_hosts
 
 
-    # Only a folder that does not exist, or that is readable without ${REMOTE_FILE_CHECK}, means a
-    # new site. Any other error must stop the start: the sync below pushes with --delete and would
-    # replace a backup we could not read with an empty install.
-    attempt=1
-    while true
-    do
-         status=0
-         listing=$(rsync -e "ssh -i ${RSYNC_SSH_KEY_PATH}" --list-only ${RSYNC_BACKUP_SOURCE}/ 2>&1) || status=$?
-         [ ${status} -eq 0 ] && break
-         if [ ${status} -eq 23 ] && echo "${listing}" | grep -q "No such file or directory"; then
-              listing=""
-              break
-         fi
-         if [ ${attempt} -ge 6 ]; then
-              echo "ERROR: cannot read the backup (rsync exit ${status}). Not installing, so the backup stays as it is."
-              exit 1
-         fi
-         echo "Cannot read the backup (rsync exit ${status}), attempt ${attempt} of 6. Trying again."
-         attempt=$((attempt + 1))
-         sleep 5
-    done
-
-    if echo "${listing}" | grep -q "${REMOTE_FILE_CHECK}"; then
+    {{- include "wordpress-fpm.readBackup" . | nindent 4 }}
+    if [ "${NEW_SITE}" = no ]; then
          #rsync --update --delete -r ${PVC_SHARED_DIR} /var/www/html; 
          echo "The ${REMOTE_FILE_CHECK} is on remote backup.  Pull into this container.";
          rsync --update --delete --chown=www-data:www-data -avPzue "ssh -i ${RSYNC_SSH_KEY_PATH}" ${RSYNC_BACKUP_SOURCE}/ /var/www/html; 
@@ -93,24 +85,7 @@ data:
     done
     EOF
 
-    cat << EOZ > /opt/mgx/rsync.conf
-    # docker/wordpress/rsyncd.conf
-    pid file = /var/run/rsyncd.pid
-    log file = /dev/stdout
-    uid = www-data
-    gid = www-data
-
-    [wordpress]
-    path = /var/www/html
-    comment = WordPress content directory
-    read only = yes
-    hosts allow = *
-    hosts deny = 0.0.0.0/0
-    use chroot = no
-    max connections = 10
-    timeout = 300
-    dont compress = *.gz *.tgz *.zip *.z *.rpm *.deb *.iso *.bz2 *.tbz
-    EOZ
+    {{- include "wordpress-fpm.rsyncConf" . | nindent 4 }}
 
     chmod +x /opt/mgx/wp_sync.sh && cp /opt/mgx/wp_sync.sh /usr/local/bin/wp_sync.sh
 
@@ -124,11 +99,8 @@ data:
          chown -R www-data:www-data /var/www/html/wp-content/mu-plugins
     fi
 
-    echo "Starting rsync daemon..."
-    # nginx copies the files every few seconds. Drop the lines of a normal copy, keep all others.
-    rsync --daemon --config=/opt/mgx/rsync.conf --no-detach 2>&1 |
-         awk '!/\] (connect from |rsync allowed access on module |rsync on |building file list$|sent [0-9]+ bytes  received [0-9]+ bytes  total size [0-9]+$)/ {print; fflush()}' &
+    {{- include "wordpress-fpm.rsyncDaemon" . | nindent 4 }}
 
     chown -R www-data:www-data /opt/mgx/wordpress
-    tini -- /usr/local/bin/wp_sync.sh & exec php-fpm 
-  
+    tini -- /usr/local/bin/wp_sync.sh & exec php-fpm
+{{- end }}
