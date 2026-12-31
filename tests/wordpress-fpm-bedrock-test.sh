@@ -59,9 +59,9 @@ stopped() { # <case> <text in the log> : ended with an error, said why, and left
 
 t_new() { prepare new true; allow new; start new bedrock; within 30 running new; result "a site without a backup starts" $? new
   within 10 pi new "test -f $B/.mgx-backup"; result "its new backup gets the marker" $? new
-  [ "$(wp new 'readlink /var/www/html; readlink /var/www/html/wp-content; ls /var/www/html/app/mu-plugins; cat /var/www/html/wp-content/plugins/p/p.css' | tr '\n' ' ')" = "/opt/mgx/releases/site-1.0.0/web app tidb.php css " ]; result "paths are the same as on a standard site" $? new
-  wp new 'su -s /bin/sh www-data -c "echo x >/var/www/html/app/uploads/ok" && ! su -s /bin/sh www-data -c "echo x >>/var/www/html/index.php || echo x >/var/www/html/app/plugins/p/x || echo x >/opt/mgx/releases/site-1.0.0/config/x"'; result "PHP can write to uploads only" $? new
-  wp new '[ -n "$(find /opt/mgx/releases/site-1.0.0/web/app/plugins/p/p.css -mmin -5)" ]'; result "unpacked files get the current time" $? new
+  [ "$(wp new 'readlink /var/www/html; readlink /var/www/html/wp-content; ls /var/www/html/app/mu-plugins; cat /var/www/html/wp-content/plugins/p/p.css' | tr '\n' ' ')" = "/opt/mgx/site/web app tidb.php css " ]; result "paths are the same as on a standard site" $? new
+  wp new 'su -s /bin/sh www-data -c "echo x >/var/www/html/app/uploads/ok" && ! su -s /bin/sh www-data -c "echo x >>/var/www/html/index.php || echo x >/var/www/html/app/plugins/p/x || echo x >/opt/mgx/site/config/x"'; result "PHP can write to uploads only" $? new
+  wp new '[ -n "$(find /opt/mgx/site/web/app/plugins/p/p.css -mmin -5)" ]'; result "unpacked files get the current time" $? new
   docker exec "$ID-new-pi" sh -c 'rsync -a wp::wordpress/ /tmp/copy/' && [ "$(pi new 'cd /tmp/copy; ls -A | tr "\n" " "; cat wp-content/plugins/p/p.css')" = "app index.php wp wp-content css" ]; result "nginx gets the web folder and nothing else" $? new; }
 t_empty() { prepare empty "mkdir $B"; allow empty; start empty bedrock; within 30 running empty && within 10 pi empty "test -f $B/.mgx-backup"; result "an empty backup folder counts as a new site" $? empty; }
 t_restore() { prepare restore "mkdir -p $B/2026/12; echo photo >$B/2026/12/photo.jpg; touch $B/.mgx-backup; echo '<?php evil' | tee $B/evil.php $B/2026/x.PHP $B/x.phtml >/dev/null; mkdir -p $B/config; echo '<?php' >$B/config/application.php"; allow restore
@@ -73,6 +73,10 @@ t_restore() { prepare restore "mkdir -p $B/2026/12; echo photo >$B/2026/12/photo
   mark; wp restore 'cd /var/www/html/app/uploads; echo new >new.jpg; echo "<?php" >shell.php; rm 2026/12/photo.jpg'; within 15 pi restore "test -f $B/new.jpg && test ! -f $B/2026/12/photo.jpg"; result "changes and deletions reach the backup" $? restore
   sleep 2; log | grep -q 'new\.jpg' && log | grep -q 'delet.*photo\.jpg'; result "they are logged" $? restore
   running restore && pi restore "test ! -e $B/shell.php && test -f $B/.mgx-backup"; result "PHP files stay out of the backup, and the marker stays" $? restore
+  # Files that come and go while rsync runs, as the lock files of Gutenverse do
+  mark; wp restore 'cd /var/www/html/app/uploads; mkdir l; e=$(($(date +%s) + 8)); while [ $(date +%s) -lt $e ]; do for i in $(seq 200); do echo x >l/$i.lock; done; rm l/*; done; echo end >l/end.jpg'
+  within 15 pi restore "test -f $B/l/end.jpg"; result "the backup goes on after files vanished during a copy" $? restore
+  log >"$T/vanish.log"; grep -q 'vanished' "$T/vanish.log" && ! grep -q ERROR "$T/vanish.log"; result "a file that vanished during a copy is named, but is no error" $? restore
   mark; pi restore 'mv /home/backup/.ssh/authorized_keys /tmp/keys'; sleep 5; log | grep -qE 'ERROR.*backup.*rsync exit [0-9]+'; result "a failed copy logs an error" $? restore; }
 SOME="mkdir -p $B/wp-content/uploads; echo '<?php' >$B/wp-config.php; echo photo >$B/wp-content/uploads/photo.jpg"
 t_checksum() { prepare checksum "mkdir $B; touch $B/.mgx-backup; echo a >$B/a.jpg"; allow checksum; start checksum bedrock -e SITE_SHA256=$SUM; stopped checksum checksum; result "a wrong checksum stops the start" $? checksum; }
@@ -83,4 +87,4 @@ t_std-marker() { prepare std-marker "mkdir -p $B/2026; echo a >$B/2026/a.jpg; to
 t_std-unknown() { prepare std-unknown "mkdir -p $B/2026; echo a >$B/2026/a.jpg"; allow std-unknown; start std-unknown standard; stopped std-unknown "wp-config.php"; result "a standard site refuses a folder it does not know" $? std-unknown; }
 
 for c in render $CASES; do "t_$c" >"$T/$c.out" 2>&1 & done; wait
-cat "$T"/*.out; echo "$(cat "$T"/*.out | grep -c '^ok') of 27 passed"; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 27 ]
+cat "$T"/*.out; echo "$(cat "$T"/*.out | grep -c '^ok') of 29 passed"; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 29 ]
