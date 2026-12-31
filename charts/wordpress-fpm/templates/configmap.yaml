@@ -65,23 +65,30 @@ data:
 
     cat << EOF > /opt/mgx/wp_sync.sh
     #!/bin/bash
-
-    trap 'exit 0' TERM
+    # Copies the site to the backup host: uploads about every 5 seconds, everything once a minute, and
+    # everything a last time when it is told to stop. Comparing all files is expensive on a large site.
 
     # One line per changed or deleted file, nothing when there is no change. Every failed copy is an error.
-    backup() {
-         rsync --delete --partial --out-format='%i %n%L' -azue "ssh -i ${RSYNC_SSH_KEY_PATH}" /var/www/html/ ${RSYNC_BACKUP_SOURCE} ||
-              echo "ERROR: copying the files to the backup failed (rsync exit \$?)" >&2
+    backup() { # <folder with a slash at the end, or nothing for the whole site>
+         rsync --delete --partial --out-format="%i \$1%n%L" -azue "ssh -i ${RSYNC_SSH_KEY_PATH}" /var/www/html/\$1 ${RSYNC_BACKUP_SOURCE}/\$1 || {
+              local status=\$?
+              # 24: a file was deleted during the copy. rsync names it, copies all others, and the next copy is complete
+              [ \${status} -eq 24 ] || echo "ERROR: copying the files to the backup failed (rsync exit \${status})" >&2
+         }
     }
-    backup
+    # Bash finishes a running copy before it does this, so two copies never run at the same time
+    trap 'backup; exit 0' TERM
 
+    chown -R www-data:www-data /var/www/html
     while true
-    do     
-         chown -R www-data:www-data /var/www/html
-         sleep 1
-         # This will become the backup
-         #rsync --update --delete -r /var/www/html/ ${PVC_SHARED_DIR}
+    do
          backup
+         next=\$((SECONDS + 60))
+         while [ \${SECONDS} -lt \${next} ]
+         do
+              sleep 5 & wait \$!
+              [ ! -d /var/www/html/wp-content/uploads ] || backup wp-content/uploads/
+         done
     done
     EOF
 
@@ -102,5 +109,26 @@ data:
     {{- include "wordpress-fpm.rsyncDaemon" . | nindent 4 }}
 
     chown -R www-data:www-data /opt/mgx/wordpress
-    tini -- /usr/local/bin/wp_sync.sh & exec php-fpm
+    tini -- /usr/local/bin/wp_sync.sh & SYNC=$!
+    php-fpm & PHP=$!
+
+    # Kubernetes waits 30 seconds after the stop signal. PHP finishes its running requests, but only for
+    # 10 seconds, because the last backup needs the rest.
+    stop() {
+         trap '' QUIT TERM
+         kill -QUIT ${PHP} 2>/dev/null || true
+         for i in 1 2 3 4 5 6 7 8 9 10
+         do
+              kill -0 ${PHP} 2>/dev/null || break
+              sleep 1
+         done
+         kill -TERM ${SYNC} 2>/dev/null || true
+         wait ${SYNC} || true
+         exit ${1}
+    }
+    trap 'stop 0' QUIT TERM
+    status=0
+    wait ${PHP} || status=$?
+    # PHP ended without a stop signal: save the files, then let Kubernetes restart the container
+    stop ${status}
 {{- end }}
