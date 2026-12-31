@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the wordpress-fpm start script against a real SSH/rsync server and checks that a backup is
 # never replaced because it could not be read, that the backup loop logs changes and errors but no
-# routine, and that a normal stop makes a last backup. Needs docker and helm; takes about a minute.
+# routine and does not log in to the backup host for nothing, and that a normal stop makes a last backup. Needs docker and helm; takes about a minute.
 # Usage: tests/wordpress-fpm-backup-check.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -50,14 +50,16 @@ t_quiet() { start quiet yes yes; within 45 wp quiet 'test -f /var/www/html/wp-co
   # nginx copies the files from this daemon every few seconds; that is routine as well
   mark; for i in 1 2 3 4 5; do docker exec "$ID-quiet-pi" rsync -a quiet-wp::wordpress/ /tmp/copy/ >/dev/null 2>&1; sleep 2; done
   pi quiet 'test -f /tmp/copy/wp-config.php' && [ -z "$(log)" ]; result "an idle backup loop logs nothing" $? quiet
+  logins() { docker logs "$ID-quiet-pi" 2>&1 | grep -c 'Accepted publickey'; }; local n; n=$(logins); sleep 20; n=$(($(logins) - n)); [ "$n" -le 1 ]; result "an idle site logs in to the backup host once a minute at most ($n in 20 s)" $? quiet
   mark; wp quiet 'echo new >/var/www/html/wp-content/uploads/new.jpg'; within 15 pi quiet "test -f $B/wp-content/uploads/new.jpg"; sleep 1
   log | grep -q 'wp-content/uploads/new.jpg'; result "a changed file is logged" $? quiet
   mark; wp quiet 'rm /var/www/html/wp-content/uploads/new.jpg'; within 15 pi quiet "test ! -f $B/wp-content/uploads/new.jpg"; sleep 1
   log | grep -q 'delet.*wp-content/uploads/new.jpg'; result "a deleted file is logged" $? quiet
   mark; docker exec "$ID-quiet-pi" rsync quiet-wp::nothing/ >/dev/null 2>&1; sleep 1
   log | grep -q "unknown module 'nothing'"; result "the rsync daemon still logs errors" $? quiet
-  mark; pi quiet 'mv /home/backup/.ssh/authorized_keys /tmp/keys'
-  failure() { [ "$(log | grep -cE 'ERROR.*backup.*rsync exit [0-9]+')" -gt 0 ]; }; within 15 failure; result "a failed copy logs an error" $? quiet; }
+  mark; pi quiet 'mv /home/backup/.ssh/authorized_keys /tmp/keys'; wp quiet 'echo late >/var/www/html/wp-content/uploads/late.jpg'
+  failure() { [ "$(log | grep -cE 'ERROR.*backup.*rsync exit [0-9]+')" -gt 0 ]; }; within 15 failure; result "a failed copy logs an error" $? quiet
+  pi quiet 'mv /tmp/keys /home/backup/.ssh/authorized_keys'; within 12 pi quiet "test -f $B/wp-content/uploads/late.jpg"; result "an upload that could not be copied is copied when the host is back" $? quiet; }
 t_stop() { start stop yes yes; within 45 pi stop "test -f $B/wp-includes/version.php && test -f $B/index.php"; within 20 wp stop 'pidof php-fpm >/dev/null'; sleep 3
   # a plugin file: outside the uploads, so only a complete copy saves it
   wp stop 'mkdir -p /var/www/html/wp-content/plugins/late && echo x >/var/www/html/wp-content/plugins/late/late.php; rm /var/www/html/wp-content/uploads/photo.jpg'
@@ -65,4 +67,4 @@ t_stop() { start stop yes yes; within 45 pi stop "test -f $B/wp-includes/version
   [ "$(docker inspect -f '{{.State.ExitCode}}' "$ID-stop-wp")" = 0 ]; result "it ends by itself, before it would be killed" $? stop; }
 
 for c in restore flaky denied fresh quiet stop; do "t_$c" >"$T/$c.out" 2>&1 & done; wait
-cat "$T"/*.out; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 12 ]
+cat "$T"/*.out; ! grep -q '^FAIL' "$T"/*.out && [ "$(cat "$T"/*.out | grep -c '^ok')" = 14 ]

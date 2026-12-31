@@ -106,15 +106,15 @@ ln -s ${SITE}/web /var/www/html
 
 {{ include "wordpress-fpm.rsyncDaemon" . }}
 
-# One line per changed or deleted file, nothing when there is no change. Every failed copy is an error.
-backup() {
-     rsync --delete --partial --out-format='%i %n%L' -az "${SKIP[@]}" -e "ssh -i ${RSYNC_SSH_KEY_PATH}" ${UPLOADS}/ ${RSYNC_BACKUP_SOURCE} || {
-          local status=$?
-          # 24: a file was deleted during the copy. rsync names it, copies all others, and the next copy is complete
-          [ ${status} -eq 24 ] || echo "ERROR: copying the files to the backup failed (rsync exit ${status})" >&2
-     }
-}
-while true; do backup; sleep 1; done &
+OPTIONS=(-az "${SKIP[@]}")
+{{ include "wordpress-fpm.backup" . }}
+# Changed uploads after about 3 seconds, a complete comparison once a minute
+while true; do
+     backup ${UPLOADS}/ ${RSYNC_BACKUP_SOURCE}
+     next=$((SECONDS + 60))
+     until uploads_changed || [ ${SECONDS} -ge ${next} ]; do sleep 3; done
+     sleep 1
+done &
 
 echo "Starting ${SITE_RELEASE}."
 exec tini -- php-fpm

@@ -64,3 +64,24 @@ echo "Starting rsync daemon..."
 rsync --daemon --config=/opt/mgx/rsync.conf --no-detach 2>&1 |
      awk '!/\] (connect from |rsync allowed access on module |rsync on |building file list$|sent [0-9]+ bytes  received [0-9]+ bytes  total size [0-9]+$)/ {print; fflush()}' &
 {{- end }}
+
+{{/* Copies a folder to the backup host. For scripts with their own rsync options in OPTIONS. */}}
+{{- define "wordpress-fpm.backup" -}}
+# A login at the backup host costs about 20 times as much processor time as looking for changed files
+# here. COPIED holds the start of the last complete copy of the uploads, less a second, because find
+# compares whole seconds. After a failed copy it stays as it is, so the next look copies again.
+COPIED=/tmp/mgx-uploads-copied
+uploads_changed() { [ ! -e ${COPIED} ] || [ -n "$(find ${UPLOADS} -newer ${COPIED} -print -quit)" ]; }
+
+# One line per changed or deleted file, nothing when there is no change. Every failed copy is an error.
+backup() { # <folder with a slash at the end> <its place in the backup> <prefix for the log>
+     local status=0
+     touch -d @$((EPOCHSECONDS - 1)) ${COPIED}.next || true # must never end the loop; without it every look copies
+     rsync --delete --partial --out-format="%i ${3:-}%n%L" "${OPTIONS[@]}" -e "ssh -i ${RSYNC_SSH_KEY_PATH}" "${1}" "${2}" || status=$?
+     case ${status} in
+          0) mv ${COPIED}.next ${COPIED} || true ;;
+          24) ;; # a file was deleted during the copy. rsync names it, copies all others, and the next copy is complete
+          *) echo "ERROR: copying the files to the backup failed (rsync exit ${status})" >&2 ;;
+     esac
+}
+{{- end }}
