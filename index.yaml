@@ -197,6 +197,16 @@ entries:
   wordpress-fpm:
   - apiVersion: v2
     appVersion: 8.4.0
+    created: "2026-12-31T12:48:26.614096731Z"
+    description: A Helm chart for Kubernetes
+    digest: 4aae666002f27715ed8f70f1414e247e694a1824cded2e4ba68e316ff6cb6956
+    name: wordpress-fpm
+    type: application
+    urls:
+    - https://github.com/whindes/iox/releases/download/wordpress-fpm-1.1.1/wordpress-fpm-1.1.1.tgz
+    version: 1.1.1
+  - apiVersion: v2
+    appVersion: 8.4.0
     created: "2026-12-31T11:50:51.610614018Z"
     description: A Helm chart for Kubernetes
     digest: 8864dca6256813f8a2e10aeee58bdfeefc4bea4e02e85a8fe8715d2c6f5fc59d
@@ -335,4 +345,4 @@ entries:
     urls:
     - https://github.com/whindes/iox/releases/download/wordpress-fpm-0.2.1/wordpress-fpm-0.2.1.tgz
     version: 0.2.1
-generated: "2026-12-31T11:50:51.61071647Z"
+generated: "2026-12-31T12:48:26.614196887Z"
