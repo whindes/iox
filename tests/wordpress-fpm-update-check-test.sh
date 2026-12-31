@@ -4,7 +4,7 @@
 # Needs docker and helm; about 30 seconds. Usage: tests/wordpress-fpm-update-check-test.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
-IMAGE=${BEDROCK_IMAGE:-whindes/mgx-wordpress:1.0.0a}; AM=quay.io/prometheus/alertmanager:v0.35.1
+IMAGE=${BEDROCK_IMAGE:-whindes/mgx-wordpress:1.0.0}; AM=quay.io/prometheus/alertmanager:v0.35.1
 ID="iox-updates-$$"; T=$(mktemp -d); R=/opt/wp_rsync/releases; FAILED=0
 cleanup() { docker rm -fv "$ID-pi" "$ID-am" "$ID-slack" $(for c in old current down broken; do echo "$ID-$c"; done) >/dev/null 2>&1; docker network rm "$ID" >/dev/null 2>&1; docker rmi -f "$ID" >/dev/null 2>&1; rm -rf "$T"; }
 trap cleanup EXIT

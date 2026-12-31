@@ -5,7 +5,7 @@
 # Usage: tests/wordpress-fpm-bedrock-test.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
-IMAGE=${BEDROCK_IMAGE:-whindes/mgx-wordpress:1.0.0a}; OFFICIAL=${WORDPRESS_IMAGE:-wordpress:php8.6-fpm-alpine}
+IMAGE=${BEDROCK_IMAGE:-whindes/mgx-wordpress:1.0.0}; OFFICIAL=${WORDPRESS_IMAGE:-wordpress:php8.6-fpm-alpine}
 ID="iox-bedrock-$$"; T=$(mktemp -d); B=/opt/wp_rsync/site; R=/opt/wp_rsync/releases; KEYS="AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT"
 CASES="new empty restore checksum denied nomarker nobundle std-marker std-unknown"
 cleanup() { for c in $CASES; do docker rm -fv "$ID-$c-wp" "$ID-$c-pi"; docker network rm "$ID-$c"; done >/dev/null 2>&1; docker rmi -f "$ID" >/dev/null 2>&1; rm -rf "$T"; }
