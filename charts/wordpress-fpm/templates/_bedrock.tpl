@@ -68,7 +68,8 @@ set -euo pipefail
 umask 022
 cd /
 
-SITE=/opt/mgx/releases/${SITE_RELEASE}
+# The same folder for every bundle: plugins store its path in the database
+SITE=/opt/mgx/site
 UPLOADS=${SITE}/web/app/uploads
 # Code never enters or leaves the backup, and the marker exists only there
 SKIP=(--exclude='*.[pP][hH][pP]*' --exclude='*.[pP][hH][tT]*' --exclude='*.[pP][hH][aA][rR]' --exclude="/${REMOTE_FILE_CHECK}")
@@ -77,8 +78,8 @@ SKIP=(--exclude='*.[pP][hH][pP]*' --exclude='*.[pP][hH][tT]*' --exclude='*.[pP][
 
 # With the current time on every file (m): nginx copies with --update and would otherwise keep its
 # newer files after a change to an older bundle
-mkdir -p /opt/mgx/releases
-tar xzmf ${BUNDLE} -C /opt/mgx/releases
+mkdir -p ${SITE}
+tar xzmf ${BUNDLE} -C ${SITE} --strip-components=1
 rm ${BUNDLE}
 mkdir -p ${UPLOADS} ${SITE}/web/app/mu-plugins
 if [ -d /opt/mgx-mu-plugins ]; then
@@ -107,8 +108,11 @@ ln -s ${SITE}/web /var/www/html
 
 # One line per changed or deleted file, nothing when there is no change. Every failed copy is an error.
 backup() {
-     rsync --delete --partial --out-format='%i %n%L' -az "${SKIP[@]}" -e "ssh -i ${RSYNC_SSH_KEY_PATH}" ${UPLOADS}/ ${RSYNC_BACKUP_SOURCE} ||
-          echo "ERROR: copying the files to the backup failed (rsync exit $?)" >&2
+     rsync --delete --partial --out-format='%i %n%L' -az "${SKIP[@]}" -e "ssh -i ${RSYNC_SSH_KEY_PATH}" ${UPLOADS}/ ${RSYNC_BACKUP_SOURCE} || {
+          local status=$?
+          # 24: a file was deleted during the copy. rsync names it, copies all others, and the next copy is complete
+          [ ${status} -eq 24 ] || echo "ERROR: copying the files to the backup failed (rsync exit ${status})" >&2
+     }
 }
 while true; do backup; sleep 1; done &
 
