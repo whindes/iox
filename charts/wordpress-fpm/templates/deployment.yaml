@@ -8,11 +8,10 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
-  {{- if eq .Values.layout "bedrock" }}
-  # Two pods must never push to the same backup folder
+  # Two pods must never push to the same backup folder. A standard site installed before chart 1.1.2
+  # needs one command before the upgrade, or Kubernetes refuses it: tests/wordpress-fpm-upgrade-test.sh
   strategy:
     type: Recreate
-  {{- end }}
   selector:
     matchLabels:
       {{- include "wordpress-fpm.selectorLabels" . | nindent 6 }}

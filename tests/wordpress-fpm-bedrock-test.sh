@@ -21,7 +21,7 @@ script() { awk '/^  mgx-entrypoint.sh: \|/{p=1;next} p&&/^(  [^ ]|[^ ]|---)/{p=0
 pod() { awk '/^kind: Deployment/{p=1} /^---/{p=0} p'; }
 t_render() {
   bedrock >"$T/b"; render >"$T/s"
-  pod <"$T/b" | grep -q 'type: Recreate' && ! pod <"$T/s" | grep -q 'Recreate'; result "only Bedrock replaces its pod without two running at once" $?
+  pod <"$T/b" | grep -q 'type: Recreate' && pod <"$T/s" | grep -q 'type: Recreate'; result "both layouts replace the pod without two running at once" $?
   local n; n=$(for k in DB_HOST DB_NAME DB_USER DB_PASSWORD WP_HOME SITE_RELEASE SITE_SHA256 $KEYS; do pod <"$T/b" | grep -q "name: $k\$" || echo "$k"; done); [ -z "$n" ]; result "the pod gets Bedrock's settings" $?; [ -z "$n" ] || echo "     missing: $n" | tr '\n' ' '
   [ "$(pod <"$T/b" | grep -c 'v-AUTH_KEY')" = 0 ] && grep -q "$(printf v-AUTH_KEY | base64)" "$T/b"; result "login keys are only in the Secret" $?
   bedrock --set bedrock.release=site-1.0.1 | pod >"$T/b2"; ! diff -q <(pod <"$T/b") "$T/b2" >/dev/null; result "a new bundle restarts the pod" $?
