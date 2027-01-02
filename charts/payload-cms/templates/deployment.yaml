@@ -166,6 +166,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "payload-cms.fullname" . }}-secrets
                   key: STRIPE_WEBHOOK_SECRET
+            - name: TURNSTILE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "payload-cms.fullname" . }}-secrets
+                  key: TURNSTILE_SECRET_KEY
+                  # Secrets made for chart 0.1.0 do not have it
+                  optional: true
           
           {{- if .Values.healthCheck.enabled }}
           livenessProbe:

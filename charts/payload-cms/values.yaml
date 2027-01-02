@@ -103,6 +103,9 @@ secrets:
   stripeSk: ""
   stripeWebhookSecret: ""
 
+  # Cloudflare Turnstile (contact form); without it the app refuses every entry
+  turnstileSecretKey: ""
+
 # External secret management
 externalSecrets:
   enabled: true
