@@ -175,6 +175,27 @@ entries:
   payload-cms:
   - apiVersion: v2
     appVersion: 1.0.0
+    created: "2027-01-02T11:17:05.980076008Z"
+    description: A Helm chart for LMS Payload application
+    digest: 7568b3c2d7a8110e571f3c8f5727d3713186aa7af98e1b5e2938aae5f1c694a8
+    home: https://github.com/your-org/lms-payload
+    keywords:
+    - lms
+    - payload
+    - nextjs
+    - education
+    maintainers:
+    - email: your-email@example.com
+      name: mgx-payload
+    name: payload-cms
+    sources:
+    - https://github.com/your-org/lms-payload
+    type: application
+    urls:
+    - https://github.com/whindes/iox/releases/download/payload-cms-0.1.1/payload-cms-0.1.1.tgz
+    version: 0.1.1
+  - apiVersion: v2
+    appVersion: 1.0.0
     created: "2025-12-15T19:17:50.39432605Z"
     description: A Helm chart for LMS Payload application
     digest: 3ed1bd31def0fe62230b21dc56db7f5a06ce6d29e964e865d104f665d86b854e
@@ -365,4 +386,4 @@ entries:
     urls:
     - https://github.com/whindes/iox/releases/download/wordpress-fpm-0.2.1/wordpress-fpm-0.2.1.tgz
     version: 0.2.1
-generated: "2026-12-31T18:30:36.796907731Z"
+generated: "2027-01-02T11:17:05.980169783Z"
